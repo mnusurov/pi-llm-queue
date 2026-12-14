@@ -17,6 +17,7 @@ import { loadValidConfig, DEFAULTS, resolveQueuePolicy } from "./config.js";
 import { periodForTerms, termsFor } from "./lease-terms.js";
 import { watchConfigFile } from "./config-watch.js";
 import { ensureStarterConfig } from "./starter-config.ts";
+import { ensureSubagentConfig } from "./subagent-config.ts";
 import { addressEndpoint, addressModel, matchingProviders, membersOf, queuedProviders, readProviders } from "./addressing.js";
 import { RunLifecycle, SessionRegistry, type Clock, type LeasePort } from "./run-lifecycle.ts";
 
@@ -256,7 +257,16 @@ export default function (pi: ExtensionAPI) {
 			const offApi = [...new Set<string>(models.map((m: any) => m.api).filter(Boolean))].filter((a) => a !== api);
 			if (offApi.length)
 				ctx.ui.notify(`pi-llm-queue: "${provider}" models with api ${offApi.join(", ")} stream unqueued (queued for "${api}")`, "warning");
-			pi.registerProvider(provider, { api, streamSimple: queuedStream });
+			// Register provider once per unique API so all models are queued (#130)
+			const apiGroups = new Map<string, typeof models>();
+			for (const model of models) {
+				const modelApi = (model as any).api || api;
+				if (!apiGroups.has(modelApi)) apiGroups.set(modelApi, []);
+				apiGroups.get(modelApi)!.push(model);
+			}
+			for (const [modelApi] of apiGroups) {
+				pi.registerProvider(provider, { api: modelApi, streamSimple: queuedStream });
+			}
 			wrapped.add(provider);
 		}
 		for (const provider of registeredProviders) if (!wrapped.has(provider)) pi.unregisterProvider(provider);
@@ -342,6 +352,14 @@ export default function (pi: ExtensionAPI) {
 			scaffoldStarterConfig(ctx);
 			registerQueuedProviders(ctx);
 			watchConfig(ctx);
+			// Auto-configure subagent providerExtensions for queued providers (#127)
+			const subagentResult = ensureSubagentConfig(providers);
+			if (subagentResult.status === "updated") {
+				ctx.ui.notify(
+					`pi-llm-queue: added subagent providerExtensions for ${subagentResult.providers.join(", ")} — child subagents will now respect the queue`,
+					"info",
+				);
+			}
 		}
 	});
 
