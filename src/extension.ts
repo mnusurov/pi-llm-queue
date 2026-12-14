@@ -253,9 +253,6 @@ export default function (pi: ExtensionAPI) {
 			// unqueued (composer matches streamSimple on api equality).
 			const models = modelsJson[provider]?.models ?? [];
 			const api = modelsJson[provider]?.api ?? models[0]?.api ?? "openai-completions";
-			const offApi = [...new Set<string>(models.map((m: any) => m.api).filter(Boolean))].filter((a) => a !== api);
-			if (offApi.length)
-				ctx.ui.notify(`pi-llm-queue: "${provider}" models with api ${offApi.join(", ")} stream unqueued (queued for "${api}")`, "warning");
 			// Register provider once per unique API so all models are queued (#130)
 			const apiGroups = new Map<string, typeof models>();
 			for (const model of models) {
