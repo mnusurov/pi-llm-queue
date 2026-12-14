@@ -17,6 +17,7 @@ import { loadValidConfig, DEFAULTS, resolveQueuePolicy } from "./config.js";
 import { periodForTerms, termsFor } from "./lease-terms.js";
 import { watchConfigFile } from "./config-watch.js";
 import { ensureStarterConfig } from "./starter-config.ts";
+import { ensureSubagentConfig } from "./subagent-config.ts";
 import { addressEndpoint, addressModel, matchingProviders, membersOf, queuedProviders, readProviders } from "./addressing.js";
 import { RunLifecycle, SessionRegistry, type Clock, type LeasePort } from "./run-lifecycle.ts";
 
@@ -342,6 +343,14 @@ export default function (pi: ExtensionAPI) {
 			scaffoldStarterConfig(ctx);
 			registerQueuedProviders(ctx);
 			watchConfig(ctx);
+			// Auto-configure subagent providerExtensions for queued providers (#127)
+			const subagentResult = ensureSubagentConfig(providers);
+			if (subagentResult.status === "updated") {
+				ctx.ui.notify(
+					`pi-llm-queue: added subagent providerExtensions for ${subagentResult.providers.join(", ")} — child subagents will now respect the queue`,
+					"info",
+				);
+			}
 		}
 	});
 
