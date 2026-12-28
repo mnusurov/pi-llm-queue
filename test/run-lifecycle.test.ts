@@ -303,4 +303,56 @@ describe("SessionRegistry", () => {
 		assert.notEqual(registry.for("A"), a, "a forgotten key gets a fresh lifecycle");
 		assert.notEqual(registry.for("B"), b);
 	});
+
+	it("resolveSessionKey reuses the active Holder for an unknown ephemeral sessionId instead of re-acquiring", async () => {
+		const lease = new FakeLease();
+		const registry = makeRegistry([lease]);
+		const ephemeralUuid = "0195f3c0-7b2a-7000-8000-deadbeef0001";
+
+		await registry.for("s-main").startRun("q");
+		const resolved = registry.resolveSessionKey(ephemeralUuid, "q");
+
+		assert.equal(resolved, "s-main", "compaction's synthetic uuidv7 resolves to the active Holder");
+		assert.equal(registry.has(ephemeralUuid), false, "no phantom lifecycle is created");
+
+		const acquiresBefore = lease.acquires.length;
+		const beatsBefore = lease.beats.length;
+		await registry.for(resolved).withSlot("q", undefined, async () => "summary");
+
+		assert.equal(lease.acquires.length, acquiresBefore, "compaction reuses the lease without re-acquiring");
+		assert.equal(lease.beats.length, beatsBefore + 1, "compaction probes the held lease via beat");
+	});
+
+	it("resolveSessionKey preserves multi-session isolation for registered sessions", async () => {
+		const registry = makeRegistry();
+		await registry.for("s1").startRun("q");
+		registry.for("s2");
+
+		assert.equal(registry.resolveSessionKey("s1", "q"), "s1");
+		assert.equal(registry.resolveSessionKey("s2", "q"), "s2");
+		assert.equal(registry.resolveSessionKey("0195f3c0-7b2a-7000-8000-deadbeef0002", "q"), "s1", "unknown id falls back to the Holder");
+	});
+
+	it("resolveSessionKey falls back to the newest idle session without leaking a phantom lifecycle", () => {
+		const registry = makeRegistry();
+		const ephemeralUuid = "0195f3c0-7b2a-7000-8000-deadbeef0003";
+		registry.for("s1");
+
+		assert.equal(registry.resolveSessionKey(ephemeralUuid, "q"), "s1");
+		assert.equal(registry.resolveSessionKey(undefined, "q"), "s1");
+		assert.equal(registry.has(ephemeralUuid), false);
+	});
+
+	it("resolveSessionKey returns the requested id or empty string when the registry is empty or emptied", () => {
+		const registry = makeRegistry();
+		const ephemeralUuid = "0195f3c0-7b2a-7000-8000-deadbeef0004";
+
+		assert.equal(registry.resolveSessionKey(ephemeralUuid, "q"), ephemeralUuid);
+		assert.equal(registry.resolveSessionKey(undefined, "q"), "");
+
+		registry.for("s-temp");
+		assert.equal(registry.forget("s-temp"), true);
+		assert.equal(registry.resolveSessionKey(ephemeralUuid, "q"), ephemeralUuid, "forgotten session must not linger as newest");
+		assert.equal(registry.resolveSessionKey(undefined, "q"), "");
+	});
 });
