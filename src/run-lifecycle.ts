@@ -357,8 +357,9 @@ export class RunLifecycle {
 
 /**
  * The pi process's sessions. `ownerFor` replaces the old held-key scan: a request without a
- * session id belongs to whichever session holds that Queue's Slot, or the newest session
- * otherwise. `forget` reports whether the removed session was the last one (caller says bye).
+ * registered session id belongs to whichever session holds that Queue's Slot, or the newest
+ * session otherwise. `resolveSessionKey` extends that fallback to unknown ephemeral ids.
+ * `forget` reports whether the removed session was the last one (caller says bye).
  */
 export class SessionRegistry {
 	private readonly sessions = new Map<string, RunLifecycle>();
@@ -379,13 +380,35 @@ export class SessionRegistry {
 		return lifecycle;
 	}
 
+	has(sessionKey: string): boolean {
+		return this.sessions.has(sessionKey);
+	}
+
 	ownerFor(queueKey: string): string {
 		for (const lifecycle of this.sessions.values()) if (lifecycle.holds(queueKey)) return lifecycle.sessionKey;
 		return this.newest;
 	}
 
+	/**
+	 * Resolve the session key for a request: keep known registered sessions separate, otherwise
+	 * fall back to the session holding `queueKey` (or the newest known session when idle) so an
+	 * unknown ephemeral id — e.g. Pi compaction's synthetic uuidv7() — reuses the active lease
+	 * instead of queueing behind it and deadlocking.
+	 */
+	resolveSessionKey(requestedSessionId: string | undefined, queueKey: string): string {
+		if (requestedSessionId && this.sessions.has(requestedSessionId)) return requestedSessionId;
+		const owner = this.ownerFor(queueKey);
+		if (owner) return owner;
+		return requestedSessionId ?? "";
+	}
+
 	forget(sessionKey: string): boolean {
 		this.sessions.delete(sessionKey);
+		if (this.newest === sessionKey) {
+			let last = "";
+			for (const key of this.sessions.keys()) last = key;
+			this.newest = last;
+		}
 		return this.sessions.size === 0;
 	}
 

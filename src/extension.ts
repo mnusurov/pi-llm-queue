@@ -162,9 +162,11 @@ export default function (pi: ExtensionAPI) {
 	): AssistantMessageEventStream => {
 		const out = createAssistantMessageEventStream();
 		const queueKey = addressModel(model, queues, modelsJson).queueKey;
-		// The agent tags every request with its session id, so two sessions in one process keep
-		// separate leases; a request without one resolves to the Slot's holder, or the newest session.
-		const sessionKey = options?.sessionId ?? registry.ownerFor(queueKey);
+		// Real sessions register at session_start/agent_start so two sessions in one process keep
+		// separate leases. Unknown ephemeral options.sessionId values (such as Pi auto-compaction's
+		// completeSummarization() synthetic uuidv7(), sent before agent_settled) must reuse the
+		// active session holding queueKey instead of queueing behind it and self-deadlocking.
+		const sessionKey = registry.resolveSessionKey(options?.sessionId, queueKey);
 		registry
 			.for(sessionKey)
 			.withSlot(queueKey, options?.signal, async () => {
